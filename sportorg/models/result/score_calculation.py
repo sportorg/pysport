@@ -1,3 +1,4 @@
+import ast
 import logging
 
 from sportorg.common.otime import OTime
@@ -9,6 +10,91 @@ from sportorg.models.result.result_calculation import (
     ResultCalculation,
 )
 from sportorg.models.start.relay import get_team_result
+
+
+# A score formula is a competition setting, and a race file is a document that
+# travels between organizers. `eval` of that setting turned any shared race file
+# into code execution on the machine that opened it, so the formula is compiled as
+# an expression and only arithmetic over its two inputs is allowed.
+_BINARY_OPS = {
+    ast.Add: lambda a, b: a + b,
+    ast.Sub: lambda a, b: a - b,
+    ast.Mult: lambda a, b: a * b,
+    ast.Div: lambda a, b: a / b,
+    ast.FloorDiv: lambda a, b: a // b,
+    ast.Mod: lambda a, b: a % b,
+    ast.Pow: lambda a, b: a**b,
+}
+_UNARY_OPS = {ast.UAdd: lambda a: +a, ast.USub: lambda a: -a}
+_COMPARE_OPS = {
+    ast.Eq: lambda a, b: a == b,
+    ast.NotEq: lambda a, b: a != b,
+    ast.Lt: lambda a, b: a < b,
+    ast.LtE: lambda a, b: a <= b,
+    ast.Gt: lambda a, b: a > b,
+    ast.GtE: lambda a, b: a >= b,
+}
+_MAX_EXPONENT = 64
+
+
+def _evaluate(node: ast.AST, names: dict) -> object:
+    if isinstance(node, ast.Expression):
+        return _evaluate(node.body, names)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise ValueError("formula constants must be numbers")
+        return node.value
+    if isinstance(node, ast.Name):
+        if node.id not in names:
+            raise ValueError(f"unknown name in formula: {node.id}")
+        return names[node.id]
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
+        return _UNARY_OPS[type(node.op)](_evaluate(node.operand, names))
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPS:
+        left = _evaluate(node.left, names)
+        right = _evaluate(node.right, names)
+        if isinstance(node.op, ast.Pow) and abs(right) > _MAX_EXPONENT:
+            raise ValueError(f"exponent above {_MAX_EXPONENT}")
+        return _BINARY_OPS[type(node.op)](left, right)
+    if isinstance(node, ast.Compare) and all(
+        type(op) in _COMPARE_OPS for op in node.ops
+    ):
+        values = [_evaluate(node.left, names)]
+        values += [_evaluate(comp, names) for comp in node.comparators]
+        return all(
+            _COMPARE_OPS[type(op)](values[i], values[i + 1])
+            for i, op in enumerate(node.ops)
+        )
+    if isinstance(node, ast.IfExp):
+        if _evaluate(node.test, names):
+            return _evaluate(node.body, names)
+        return _evaluate(node.orelse, names)
+    if isinstance(node, ast.BoolOp):
+        value = _evaluate(node.values[0], names)
+        for item in node.values[1:]:
+            if isinstance(node.op, ast.And) and not value:
+                return value
+            if isinstance(node.op, ast.Or) and value:
+                return value
+            value = _evaluate(item, names)
+        return value
+    raise ValueError(f"unsupported formula element: {type(node).__name__}")
+
+
+def safe_eval_formula(formula: str, names: dict) -> object:
+    """Evaluate an arithmetic score formula without executing code.
+
+    The formula may use arithmetic, including exponentiation capped at 64, comparisons,
+    conditional expressions and boolean operators, over numbers and the two names
+    `leader` and `time`, which are millisecond integers. Anything else — a call, an
+    attribute, a subscript, a comprehension, an import — raises ValueError, and a
+    formula that does not parse raises SyntaxError; the caller already treats either
+    as a wrong formula. Formulas that called builtins (`min`, `max`, `abs`, `round`)
+    were valid under eval and are refused here; that trade is recorded in the pull
+    request.
+    """
+    tree = ast.parse(str(formula), mode="eval")
+    return _evaluate(tree, names)
 
 
 class ScoreCalculation:
@@ -24,7 +110,10 @@ class ScoreCalculation:
     def get_scores_by_formula(self, leader, time):
         if self.formula and not self.wrong_formula:
             try:
-                return max(eval(self.formula, {}, {"leader": leader, "time": time}), 0)
+                value = safe_eval_formula(
+                    self.formula, {"leader": leader, "time": time}
+                )
+                return max(value, 0)
             except Exception as e:
                 logging.error(str(e))
                 self.wrong_formula = True
