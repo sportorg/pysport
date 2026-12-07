@@ -23,5 +23,7 @@ jobs:
           python-version: '3.14'
 
       - name: Validate PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          python .github/scripts/commits.py "${{ github.event.pull_request.title }}"
+          python .github/scripts/commits.py "$PR_TITLE"
