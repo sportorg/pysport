@@ -11,8 +11,10 @@ from sportorg.models.memory import (
     RelayTeam,
     Result,
     ResultStatus,
-    find,
+    find, races, race,
 )
+from sportorg.models.result import results_hyrox
+from sportorg.models.result.results_hyrox import generate_hyrox_csv
 
 
 class RaceCalculationContext:
@@ -86,6 +88,8 @@ class ResultCalculation:
                 for a in new_relays:
                     self.race.relay_teams.append(a)
             self.set_rank(i)
+
+        generate_hyrox_csv(race().results)
 
     def _result_sort_key(self, result: Result) -> Tuple:
         # Replicates Result.__gt__ ordering without repeated OTime arithmetic
