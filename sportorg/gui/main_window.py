@@ -10,6 +10,7 @@ import psutil
 from psutil import Process
 
 from sportorg.models.result import results_hyrox
+from sportorg.models.result.results_hyrox import generate_hyrox_csv
 from sportorg.modules.ruident.ruident import RuidentClient
 
 try:
@@ -823,7 +824,7 @@ class MainWindow(QMainWindow):
                     group = result.person.group if result.person else None
                     recalculate_results(recheck_results=False, group=group)
 
-                    results_hyrox(race().results)
+                    generate_hyrox_csv(race().results)
 
                     if race().get_setting("split_printout", False):
                         try:

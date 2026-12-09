@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Данные из CSV</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 30px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
+  th { background: #f2f2f2; }
+  .status { color: #888; font-size: 14px; margin-bottom: 10px; }
+  td.lap { font-size: 36px; font-weight: bold; }
+  td.lap-ok { background: #2ecc71; color: #fff; }
+</style>
+</head>
+<body>
+  <h2>Тюменская гонка</h2>
+  <div class="status" id="status"></div>
+  <table id="table"></table>
+
+<script>
+const INTERVAL = 1000; // период обновления, мс
+
+async function refresh() {
+  try {
+    const res = await fetch("/data", { cache: "no-store" });
+    const { headers, data } = await res.json();
+
+    const lapIndex = headers.findIndex(
+      h => h.trim().toLowerCase() === "круг"
+    );
+
+    const table = document.getElementById("table");
+    table.innerHTML = "";
+
+    if (headers.length) {
+      const trh = document.createElement("tr");
+      headers.forEach(h => {
+        const th = document.createElement("th");
+        th.textContent = h;
+        trh.appendChild(th);
+      });
+      table.appendChild(trh);
+    }
+
+    data.forEach(row => {
+      const tr = document.createElement("tr");
+      row.forEach((cell, i) => {
+        const td = document.createElement("td");
+        td.textContent = cell;
+        if (i === lapIndex) {
+          td.classList.add("lap");
+          if (String(cell).trim() === "5") {
+            td.classList.add("lap-ok");
+          }
+        }
+        tr.appendChild(td);
+      });
+      table.appendChild(tr);
+    });
+
+    document.getElementById("status").textContent =
+      "Обновлено: " + new Date().toLocaleTimeString();
+  } catch (e) {
+    document.getElementById("status").textContent = "Ошибка загрузки данных";
+  }
+}
+refresh();
+setInterval(refresh, INTERVAL);
+</script>
+</body>
+</html>
