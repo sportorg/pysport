@@ -3,6 +3,7 @@ from typing import Any, List
 
 from sportorg import config, settings
 from sportorg.libs.template import template
+from sportorg.libs.template.template import get_html_from_python
 
 
 def get_templates(path: str = "", exclude_path: str = "") -> List[str]:
@@ -31,6 +32,8 @@ def get_text_from_file(path: str, **kwargs: Any) -> str:
     kwargs["name"] = config.NAME
     kwargs["version"] = str(config.VERSION)
     if os.path.isfile(path):
-        return template.get_text_from_path(path, **kwargs)
-
+        ret = template.get_text_from_path(path, **kwargs)
+        if path.endswith(".py"):
+            ret = get_html_from_python(ret)
+        return ret
     return template.get_text_from_template(settings.template_dir(), path, **kwargs)

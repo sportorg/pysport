@@ -2,6 +2,9 @@ import base64
 import datetime
 import gzip
 import locale
+import os
+import subprocess
+import tempfile
 
 import dateutil.parser
 from jinja2 import Environment, FileSystemLoader, Template
@@ -58,4 +61,27 @@ def get_text_from_template(searchpath: str, path: str, **kwargs):
     env.policies["json.dumps_kwargs"]["ensure_ascii"] = False
     template = env.get_template(path)
 
-    return template.render(**kwargs)
+    ret = template.render(**kwargs)
+
+    if path.endswith(".py"):
+        ret = get_html_from_python(ret)
+
+    return  ret
+
+
+def get_html_from_python(python_code):
+    with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".py", delete=False, encoding="utf-8"
+    ) as tmp_file:
+        tmp_file.write(python_code)
+        tmp_path = tmp_file.name
+    try:
+        completed_process = subprocess.run(
+            ["python", tmp_path], capture_output=True, text=True, encoding="utf-8"
+        )
+        ret = completed_process.stdout
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+    return ret

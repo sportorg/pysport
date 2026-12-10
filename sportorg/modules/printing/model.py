@@ -39,7 +39,7 @@ def split_printout(results: List[Result]):
     processed_groups = set()
 
     isDirectMode = False
-    if not str(template_path).endswith(".html") and platform.system() == "Windows":
+    if not str(template_path).endswith(".py") and not str(template_path).endswith(".html") and platform.system() == "Windows":
         # Internal split printout, pure python. Works faster, than jinja2 template + pdf
         isDirectMode = True
 
