@@ -14,7 +14,7 @@ try:
 except ModuleNotFoundError:
     from PySide2.QtCore import QThread, Signal
 
-from sportident import (
+from sportorg.libs.sportident.sportident import (
     SIReader,
     SIReaderCardChanged,
     SIReaderControl,
