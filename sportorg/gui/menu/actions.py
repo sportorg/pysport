@@ -926,6 +926,15 @@ class AssignResultByCardNumberAction(Action, metaclass=ActionFactory):
         self.app.refresh()
 
 
+class DeleteSplitDuplicatesAction(Action, metaclass=ActionFactory):
+    def execute(self):
+        for result in race().results:
+            for j in reversed(range(len(result.splits))):
+                if j > 0 and result.splits[j] == result.splits[j-1]:
+                    result.splits.remove(result.splits[j])
+        self.app.refresh()
+
+
 class ImportSportOrgAction(Action, metaclass=ActionFactory):
     def execute(self):
         file_name = get_open_file_name(

@@ -445,6 +445,10 @@ def menu_list():
                     "title": translate("Assign result by card number"),
                     "action": "AssignResultByCardNumberAction",
                 },
+                {
+                    "title": translate("Delete split duplicates"),
+                    "action": "DeleteSplitDuplicatesAction",
+                },
             ],
         },
         {
