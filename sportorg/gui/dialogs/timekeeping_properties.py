@@ -19,8 +19,8 @@ try:
         QWidget,
     )
 except ModuleNotFoundError:
-    from PySide2.QtCore import QTime
-    from PySide2.QtWidgets import (
+    from PySide6.QtCore import QTime
+    from PySide6.QtWidgets import (
         QCheckBox,
         QDialog,
         QDialogButtonBox,
@@ -41,7 +41,7 @@ from sportorg.models.memory import SystemType, race
 from sportorg.models.result.result_tools import recalculate_results
 from sportorg.modules.sportident.sireader import SIReaderClient
 from sportorg.gui.dialogs.impinj_settings_dialog import ImpinjSettingsWidget  
-from sportorg.modules.rfid_impinj.rfid_impinj import check_impinj_connection 
+
 class TimekeepingPropertiesDialog(QDialog):
     def __init__(self):
         super().__init__(GlobalAccess().get_main_window())
@@ -85,15 +85,19 @@ class TimekeepingPropertiesDialog(QDialog):
         self.punch_system_impinj = QRadioButton(translate("RFID Impinj"))
         self.punch_system_layout.addRow(self.punch_system_impinj)
 
-
-        self.btn_go_to_impinj = QPushButton(translate ("Configure Impinj..."))
+        self.btn_go_to_impinj = QPushButton(translate("Configure Impinj..."))
         self.btn_go_to_impinj.setFlat(True)  
         self.btn_go_to_impinj.setStyleSheet("color: #0066cc; text-align: left; font-weight: bold; margin-left: 20px;")
         self.btn_go_to_impinj.setVisible(False)
         self.punch_system_layout.addRow(self.btn_go_to_impinj)
+        
+        # Показываем кнопку только если выбран пункт RFID Impinj
         self.punch_system_impinj.toggled.connect(lambda checked: self.btn_go_to_impinj.setVisible(checked))
-        self.btn_go_to_impinj.clicked.connect(lambda: self.tab_widget.setCurrentWidget(self.impinj_tab))
+        
+        # При клике открываем создаваемый метод создания отдельного окна
+        self.btn_go_to_impinj.clicked.connect(self.show_impinj_settings_dialog)
 
+       
         self.punch_system_srpid = QRadioButton(translate("SRPID"))
         self.punch_system_layout.addRow(self.punch_system_srpid)
         self.punch_system_huichang = QRadioButton(translate("Huichang"))
@@ -395,27 +399,7 @@ class TimekeepingPropertiesDialog(QDialog):
         self.tab_widget.addTab(self.time_settings_tab, translate("Time settings"))
         self.tab_widget.addTab(self.credit_time_settings_tab, translate("Credit"))
 
-        self.impinj_tab = QWidget()
-        impinj_layout = QVBoxLayout(self.impinj_tab) 
-        self.impinj_settings_widget = ImpinjSettingsWidget()
-        impinj_layout.addWidget(self.impinj_settings_widget)
-        status_layout = QHBoxLayout()
-
-        self.btn_check_connect = QPushButton(translate("Test connect"))
-        self.lbl_connect_status = QLabel(translate("Status: not connect"))
-
-        
-        font = self.lbl_connect_status.font()
-        font.setBold(True)
-        self.lbl_connect_status.setFont(font)
-
-        status_layout.addWidget(self.btn_check_connect)
-        status_layout.addWidget(self.lbl_connect_status)
-        status_layout.addStretch()
-
-        impinj_layout.addLayout(status_layout)
-        self.btn_check_connect.clicked.connect(lambda: check_impinj_connection(self))
-        self.tab_widget.addTab(self.impinj_tab, "RFID Impinj")
+  
 
 
         
@@ -423,15 +407,15 @@ class TimekeepingPropertiesDialog(QDialog):
             self.close()
 
         def apply_changes():
+            # Настройки Impinj теперь сохраняются непосредственно при закрытии его собственного диалогового окна.
+            # Здесь мы просто проверяем, выбран ли режим, и если конкретный порт не настроен в race() — предупреждаем
             if hasattr(self, 'punch_system_impinj') and self.punch_system_impinj.isChecked():
-                if self.impinj_settings_widget.port_combo.currentData() == "auto":
-                    self.tab_widget.setCurrentWidget(self.impinj_tab)
-                    
+                if race().get_setting("impinj_port", "auto") == "auto":
                     QMessageBox.warning(
                         self, 
                         translate("Configuration incomplete"), 
                         translate("Impinj RFID system selected, but controller not configured \n.") +
-                        translate("Please check the connection and select the connected antennas.")
+                        translate("Please click 'Configure Impinj...' to set up the port and antennas.")
                     )
                     return
 
@@ -440,6 +424,7 @@ class TimekeepingPropertiesDialog(QDialog):
             except Exception as e:
                 logging.exception(e)
             self.close()
+
 
         button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.button_ok = button_box.button(QDialogButtonBox.Ok)
@@ -769,9 +754,7 @@ class TimekeepingPropertiesDialog(QDialog):
         self.credit_time_cp_value.setValue(credit_time_cp)
 
     def apply_changes_impl(self):
-	    # --- СОХРАНЯЕМ НАСТРОЙКИ IMPINJ ПРИ НАЖАТИИ ОК ---
-        if hasattr(self, 'impinj_tab'):
-         self.impinj_settings_widget.save_settings()
+
 		
         obj = race()
 
@@ -945,5 +928,42 @@ class TimekeepingPropertiesDialog(QDialog):
         obj.set_setting("credit_time_enabled", not credit_time_disabled)
         obj.set_setting("credit_time_cp", self.credit_time_cp_value.value())
 
+        if self.punch_system_impinj.isChecked():
+            # Берем актуальный порт напрямую из базы данных соревнований
+            impinj_port_val = obj.get_setting("impinj_port", "auto")
+            if impinj_port_val != "auto":
+                obj.set_setting("system_port", impinj_port_val)
+                
+            # 📌 ДОБАВИТЬ ЭТУ СТРОКУ ДЛЯ НАДЕЖНОСТИ:
+            # Если в диалоге выбран Impinj, но подтип оборудования пустой — принудительно ставим invelion
+            if obj.get_setting("rfid_hardware_type") is None:
+                obj.set_setting("rfid_hardware_type", "invelion")
+
         recalculate_results(recheck_results=False)
 
+
+    def show_impinj_settings_dialog(self):
+        """Открывает настройки Impinj в отдельном модальном окне."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("RFID Impinj Settings")
+        dialog.setModal(True)
+        dialog.setMinimumWidth(450)
+        
+        dlg_layout = QVBoxLayout(dialog)
+        
+        # Создаем оригинальный виджет настроек внутри нового диалога
+        settings_widget = ImpinjSettingsWidget(dialog)
+        dlg_layout.addWidget(settings_widget)
+        
+        # Стандартные кнопки ОК / Отмена для диалога настроек Impinj
+        button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, dialog)
+        button_box.button(QDialogButtonBox.Ok).setText(translate("OK"))
+        button_box.button(QDialogButtonBox.Cancel).setText(translate("Cancel"))
+        
+        # При нажатии ОК — сохраняем настройки конкретно этого модуля
+        button_box.accepted.connect(lambda: [settings_widget.save_settings(), dialog.accept()])
+        button_box.rejected.connect(dialog.reject)
+        dlg_layout.addWidget(button_box)
+        
+        # Запускаем окно (все подключения сигналов должны быть строго ДО этой строки)
+        dialog.exec()

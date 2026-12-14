@@ -12,7 +12,7 @@ import serial
 try:
     from PySide6.QtCore import QThread, Signal
 except ModuleNotFoundError:
-    from PySide2.QtCore import QThread, Signal
+    from PySide6.QtCore import QThread, Signal
 
 from sportident import (
     SIReader,

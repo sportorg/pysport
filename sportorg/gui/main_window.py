@@ -126,6 +126,7 @@ class MainWindow(QMainWindow):
         self.relay_number_assign = False
         self.split_printer_thread = None
         self.split_printer_queue = None
+        self.scoreboard_window = None  # <-- Ссылка на окно табло
 
     def show_window(self):
         try:
@@ -146,6 +147,15 @@ class MainWindow(QMainWindow):
         True: "sportident-on.png",
         False: "sportident.png",
     }
+
+    def open_scoreboard(self):
+        """Открывает или поднимает на передний план окно финишного табло"""
+        from sportorg.gui.dialogs.finish_scoreboard import FinishScoreboardWindow
+        if self.scoreboard_window is None:
+            self.scoreboard_window = FinishScoreboardWindow()
+        self.scoreboard_window.show()
+        self.scoreboard_window.raise_()
+        self.scoreboard_window.activateWindow()
 
     def teamwork(self, command):
         try:
@@ -311,6 +321,8 @@ class MainWindow(QMainWindow):
         SrpidClient().stop()
         HuichangClient().stop()
         plugin_client.stop()
+        if self.scoreboard_window:
+            self.scoreboard_window.close()
 
     def _handle_plugin_events(self):
         race_updated = False
@@ -556,6 +568,39 @@ class MainWindow(QMainWindow):
                 if len(tb) == 4:
                     self.toolbar_property[tb[3]] = tb_action
                 self.toolbar.addAction(tb_action)
+        # ==================================================================
+        # 📺 КНОПКА ОТКРЫТИЯ ФИНИШНОГО ТАБЛО ДЛЯ ВТОРОГО МОНИТОРА
+        # ==================================================================
+        self.toolbar.addSeparator()
+        self.scoreboard_btn = QtWidgets.QPushButton("📺 Табло")
+        self.scoreboard_btn.setToolTip("Открыть окно финишного табло для второго монитора")
+        self.scoreboard_btn.setStyleSheet("padding: 4px 10px; font-weight: bold;")
+        self.scoreboard_btn.clicked.connect(self.open_scoreboard)
+        self.toolbar.addWidget(self.scoreboard_btn)          
+
+        # ==================================================================
+        # 🎛 БЛОК ЖИВОГО УПРАВЛЕНИЯ МОЩНОСТЬЮ RFID ДЛЯ INVELION
+        # ==================================================================
+        # Создаем текстовую подпись на панели инструментов
+        # self.rfid_power_label = QtWidgets.QLabel(" RFID Pwr: ")
+        # self.rfid_power_label.setStyleSheet("font-weight: bold; margin-left: 15px; color: #333;")
+        
+        # # Создаем числовой регулятор мощности (0 - 33 dBm)
+        # self.rfid_power_spin = QtWidgets.QSpinBox()
+        # self.rfid_power_spin.setRange(0, 33)
+        # self.rfid_power_spin.setSuffix(" dBm")
+        # self.rfid_power_spin.setFixedWidth(85)
+        
+        # # Загружаем сохраненный уровень мощности из настроек текущей гонки
+        # saved_power = race().get_setting("impinj_rf_power", 30)
+        # self.rfid_power_spin.setValue(int(saved_power))
+        
+        # # Привязываем изменение значения спинбокса к живому мосту управления клиента
+        # self.rfid_power_spin.valueChanged.connect(ImpinjClient().set_live_power)
+        
+        # # Интегрируем созданные виджеты в графическую ленту панели инструментов
+        # self.toolbar.addWidget(self.rfid_power_label)
+        # self.toolbar.addWidget(self.rfid_power_spin)
 
     def _show_live_context_menu(self, pos: QtCore.QPoint) -> None:
         live_enabled = race().get_setting("live_enabled", False)
@@ -818,6 +863,11 @@ class MainWindow(QMainWindow):
                     result = rg.get_result()
                     group = result.person.group if result.person else None
                     recalculate_results(recheck_results=False, group=group)
+
+                    # 👇 ОТПРАВЛЯЕМ РЕЗУЛЬТАТ НА ВТОРОЙ МОНИТОР (МЕСТО УЖЕ РАССЧИТАНО)
+                    if self.scoreboard_window and self.scoreboard_window.isVisible():
+                        self.scoreboard_window.add_result(result)
+    
                     if race().get_setting("split_printout", False):
                         try:
                             split_printout([result])

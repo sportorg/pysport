@@ -146,17 +146,41 @@ class ResultSportidentGeneration:
             self.assign_chip_reading = "off"
             self.card_read_repeated = False
 
+   # def _merge_punches(self):
+        card_number = self._result.card_number
+       # existing_res = race().find_person_by_card(card_number)
+
+       # if not existing_res:
+      #      self._add_result()
+      #      return True
+      #  else:
+       #     if existing_res.merge_with(self._result):
+       #         # existing result changed, recalculate group results and printout
+       #         self._result = existing_res
+      # #         ResultChecker.checking(self._result)
+       #         self.popup_result(self._result)
+
+        #    return True
     def _merge_punches(self):
         card_number = self._result.card_number
-        existing_res = race().find_person_by_card(card_number)
+        existing_res = None
+        for res in race().results:
+            if res and res.card_number == card_number:
+                existing_res = res
+                break
 
         if not existing_res:
             self._add_result()
             return True
         else:
+            # Если участник уже прошел все круги (статус OK) — игнорируем лишние отметки
+            if existing_res.is_status_ok() and existing_res.person and existing_res.person.group and existing_res.person.group.course:
+                return False
+
             if existing_res.merge_with(self._result):
                 # existing result changed, recalculate group results and printout
                 self._result = existing_res
+                self._result.clear()
                 ResultChecker.checking(self._result)
                 self.popup_result(self._result)
 
