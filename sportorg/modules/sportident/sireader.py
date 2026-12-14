@@ -14,6 +14,7 @@ try:
 except ModuleNotFoundError:
     from PySide2.QtCore import QThread, Signal
 
+from serial.tools import list_ports
 from sportident import (
     SIReader,
     SIReaderCardChanged,
@@ -28,7 +29,6 @@ from sportorg.language import translate
 from sportorg.models import memory
 from sportorg.modules.sportident import backup
 from sportorg.utils.time import time_to_otime
-from serial.tools import list_ports
 
 
 class SIReaderCommand:
@@ -65,6 +65,9 @@ class SIReaderThread(QThread):
             self._logger.debug(str(e))
             return
 
+        self._read_loop(si)
+
+    def _read_loop(self, si: SIReader) -> None:
         max_error = 2000
         error_count = 0
 
@@ -76,6 +79,10 @@ class SIReaderThread(QThread):
                         si.disconnect()
                         self._logger.debug("Stop sireader")
                         return
+                if si.cardtype is None:
+                    # poll_sicard() also reports card-removal events (readout
+                    # mode); skip reading when no card is present.
+                    continue
                 card_data = si.read_sicard()
                 card_data["card_type"] = si.cardtype
                 if (
@@ -86,10 +93,15 @@ class SIReaderThread(QThread):
                 else:
                     self._logger.debug("sireader error: got 0 card number")
                 si.ack_sicard()
+                error_count = 0
             except SIReaderException as e:
                 error_count += 1
                 self._logger.error(str(e))
                 if error_count > max_error:
+                    self._logger.error(
+                        "Too many consecutive SI reader errors "
+                        "(max {}), stopping".format(max_error)
+                    )
                     return
             except SIReaderCardChanged as e:
                 self._logger.error(str(e))

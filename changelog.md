@@ -66,6 +66,7 @@
 + Fixed: `uv run poe run` also runs `generate-mo` and `generate-version`
 + Fixed: `builder.py bdist_msi` failed with `FCI error 1` when a packaged file had a non-ASCII name, such as a Cyrillic report template
 + Result calculation speed increased 3x
++ Fixed: SPORTident logged a spurious "No card in the device." error after every successful readout, turning the Logs tab red and eventually stopping the reader silently after many reads
 
 ## 2025-04-01
 
