@@ -109,9 +109,17 @@ class ResultThread(QThread):
                 split.days = 0
                 result.splits.append(split)
 
-        if "start" in card_data and card_data["start"] and card_data["start"] != OTime():
+        if (
+            "start" in card_data
+            and card_data["start"]
+            and card_data["start"] != OTime()
+        ):
             result.start_time = card_data["start"]
-        if "finish" in card_data and card_data["finish"] and card_data["finish"] != OTime():
+        if (
+            "finish" in card_data
+            and card_data["finish"]
+            and card_data["finish"] != OTime()
+        ):
             result.finish_time = card_data["finish"]
         if "battery_level" in card_data and card_data["battery_level"]:
             result.card_battery_level = max(0, min(100, card_data["battery_level"]))
