@@ -1,20 +1,24 @@
+import logging
 import os
 import platform
-import time
 import subprocess
+import time
+from queue import Queue
+from threading import Event, Thread
+
 import serial
-from threading import Thread, Event
+
 from sportorg.models.memory import race
 
 try:
-    from PySide6.QtCore import QObject, Slot, Signal, QCoreApplication, QTimer
+    from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal, Slot
 except ModuleNotFoundError:
-    from PySide2.QtCore import QObject, Slot, Signal, QCoreApplication, QTimer
+    from PySide2.QtCore import QCoreApplication, QObject, QTimer, Signal, Slot
 import pytest
 
-from sportorg.modules.sportiduino.sportiduino import SportiduinoClient
-from sportorg.modules.sportident.sireader import SIReaderClient
 from sportorg.modules.huichang.huichang import HuichangClient
+from sportorg.modules.sportident.sireader import SIReaderClient, SIReaderThread
+from sportorg.modules.sportiduino.sportiduino import SportiduinoClient
 
 
 class SportiduinoEmulator(Thread):
@@ -235,6 +239,71 @@ def set_utc_timezone():
 
     # Reapply the original timezone
     time.tzset()
+
+
+class FakeSIReader:
+    """Minimal stand-in for the sportident reader used by ``_read_loop``.
+
+    ``poll_sicard()`` reports a state change on the first call (the card is
+    inserted or removed) and then goes idle so the loop reaches the stop check.
+    """
+
+    def __init__(self, cardtype, card_number):
+        self.cardtype = cardtype
+        self.sicard = card_number if cardtype else None
+        self.polls = 0
+        self.read_calls = 0
+        self.ack_calls = 0
+        self.disconnect_calls = 0
+
+    def poll_sicard(self):
+        self.polls += 1
+        return self.polls == 1
+
+    def read_sicard(self):
+        self.read_calls += 1
+        return {
+            "card_number": self.sicard,
+            "punches": [],
+            "start": None,
+            "finish": None,
+        }
+
+    def ack_sicard(self):
+        self.ack_calls += 1
+
+    def disconnect(self):
+        self.disconnect_calls += 1
+
+
+def test_read_loop_skips_card_removal(app):
+    """A removed card makes poll_sicard() report a change with no card present;
+    the loop must not call read_sicard() (which would raise "No card in the
+    device.")."""
+    fake = FakeSIReader(cardtype=None, card_number=None)
+    stop_event = Event()
+    thread = SIReaderThread("COM1", Queue(), stop_event, logging.getLogger("test"))
+    stop_event.set()
+    thread._read_loop(fake)
+
+    assert fake.read_calls == 0
+    assert fake.ack_calls == 0
+
+
+def test_read_loop_reads_a_present_card(app):
+    fake = FakeSIReader(cardtype="SI9", card_number=1234567)
+    queue = Queue()
+    stop_event = Event()
+    thread = SIReaderThread("COM1", queue, stop_event, logging.getLogger("test"))
+    stop_event.set()
+    thread._read_loop(fake)
+
+    assert fake.read_calls == 1
+    assert fake.ack_calls == 1
+    assert not queue.empty()
+    cmd = queue.get_nowait()
+    assert cmd.command == "card_data"
+    assert cmd.data["card_number"] == 1234567
 
 
 @pytest.mark.skipif(
