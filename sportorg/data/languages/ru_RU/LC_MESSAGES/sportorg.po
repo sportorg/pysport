@@ -1952,8 +1952,8 @@ msgstr "Скорость соединения:"
 msgid "Available RFID Antennas" 
 msgstr "Доступные антенны RFID-контроллера"
 
-msgid "RF Power:" 
-msgstr "Мощность излучения:"
+msgid ""RF Power(max=33 bdm):"" 
+msgstr "Мощность излучения(макс=33 dbm):"
 
 msgid "Safe antenna mode" 
 msgstr "Защитный режим антенны"

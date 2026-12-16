@@ -5,6 +5,8 @@ from os import remove
 from typing import Any, Dict, Type
 
 from sportorg.utils.text import detect_encoding
+from sportorg.gui.dialogs.result_edit import ResultEditDialog
+from sportorg.gui.global_access import GlobalAccess
 
 try:
     from PySide6 import QtCore
@@ -596,6 +598,14 @@ class CopyCardNumberToBib(Action, metaclass=ActionFactory):
             self.app.refresh()
 
 
+#class ManualFinishAction(Action, metaclass=ActionFactory):
+#    def execute(self):
+#        result = race().new_result(ResultManual)
+##        race().add_new_result(result)
+#        Teamwork().send(result.to_dict())
+##        live_client.send(result)
+ #       logging.info(translate("Manual finish"))
+#        self.app.refresh()
 class ManualFinishAction(Action, metaclass=ActionFactory):
     def execute(self):
         result = race().new_result(ResultManual)
@@ -603,6 +613,10 @@ class ManualFinishAction(Action, metaclass=ActionFactory):
         Teamwork().send(result.to_dict())
         live_client.send(result)
         logging.info(translate("Manual finish"))
+
+        # Открываем диалог редактирования (is_new=False, так как результат уже добавлен выше)
+        ResultEditDialog(result, False).exec_()
+
         self.app.refresh()
 
 

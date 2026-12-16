@@ -25,7 +25,7 @@ include_files = [
     config.base_dir("changelog_ru.md"),
     config.COMMIT_VERSION_FILE,
 ]
-includes = ["atexit", "codecs", "playsound3", "pyImpinj"]
+includes = ["atexit", "codecs", "playsound3"]
 if find_spec("sportorg_rust_example") is not None:
     includes.append("sportorg_rust_example")
 if find_spec("sportorg_core") is not None:
@@ -38,7 +38,7 @@ excludes.append("PySide2" if qt_binding == "PySide6" else "PySide6")
 build_exe_options = {
     "includes": includes,
     "excludes": excludes,
-    "packages": ["idna", "requests", "encodings", "asyncio", "pywinusb"],
+    "packages": ["idna", "requests", "encodings", "asyncio", "pywinusb", "chardet", "polib"],
     "include_files": include_files,
     "zip_include_packages": [qt_binding],
     "optimize": 2,
@@ -114,15 +114,17 @@ executables = [
     Executable(
         "SportOrg.pyw",
         base=base,
-        icon=config.icon_dir("sportorg.ico"),
+        icon=config.icon_dir("sportorg.ico"), 
         copyright="GNU GENERAL PUBLIC LICENSE {}".format(config.NAME),
     )
 ]
 
 
 if sys.platform == "win32":
-    from cx_Freeze.command.bdist_msi import BdistMSI
-
+    try:
+        from cx_Freeze.command.bdist_msi import BdistMSI
+    except ImportError:
+        from cx_Freeze.command.bdist_msi import bdist_msi as BdistMSI
     class BdistMSINonAscii(BdistMSI):
         """bdist_msi that can pack files whose names are not ASCII.
 

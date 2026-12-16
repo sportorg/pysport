@@ -17,7 +17,7 @@ def report_fatal(error) -> None:
         from PySide6.QtWidgets import QApplication, QMessageBox
     except ModuleNotFoundError:
         try:
-            from PySide2.QtWidgets import QApplication, QMessageBox
+            from PySide6.QtWidgets import QApplication, QMessageBox
         except ModuleNotFoundError:
             return
 
@@ -26,6 +26,11 @@ def report_fatal(error) -> None:
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        import ctypes
+        # Задаем уникальный идентификатор приложения для Windows
+        myappid = "SportOrg.System.1.0" 
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
     from sportorg.startup import PathsError, init
 
     try:
