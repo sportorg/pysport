@@ -256,7 +256,36 @@ class TimekeepingPropertiesDialog(QDialog):
         self.finish_layout.addRow(self.missed_finish_group_box)
 
         self.finish_group_box.setLayout(self.finish_layout)
+
         self.result_proc_layout.addRow(self.finish_group_box)
+        # Единый блок быстрой настройки круговой отметки
+        self.laps_group_box = QGroupBox(translate("Круговая отметка (объединение кругов)"))
+        self.laps_layout = QFormLayout()
+
+        self.btn_enable_laps_preset = QPushButton(translate("Включить режим кругов (Объединять отметки + Финиш по КП)"))
+        self.btn_enable_laps_preset.setStyleSheet("font-weight: bold; padding: 4px 8px;")
+        self.btn_enable_laps_preset.clicked.connect(self.apply_laps_preset)
+        self.laps_layout.addRow(self.btn_enable_laps_preset)
+
+        self.laps_merge_check = QCheckBox(translate("Объединять отметки при повторном чтении"))
+        self.laps_merge_check.toggled.connect(
+            lambda checked: self.chip_duplicate_merge.setChecked(checked)
+        )
+        self.chip_duplicate_merge.toggled.connect(self.laps_merge_check.setChecked)
+        self.laps_layout.addRow(self.laps_merge_check)
+
+        self.laps_timeout_edit = AdvTimeEdit(max_width=80, display_format="HH:mm:ss")
+        self.laps_timeout_edit.timeChanged.connect(self.item_duplicate_timeout.setTime)
+        self.item_duplicate_timeout.timeChanged.connect(self.laps_timeout_edit.setTime)
+        self.laps_layout.addRow(translate("Таймаут повторного чтения (мин. круг)"), self.laps_timeout_edit)
+
+        self.laps_finish_cp_spin = AdvSpinBox(minimum=1, maximum=999, max_width=60)
+        self.laps_finish_cp_spin.valueChanged.connect(self.item_finish_cp_value.setValue)
+        self.item_finish_cp_value.valueChanged.connect(self.laps_finish_cp_spin.setValue)
+        self.laps_layout.addRow(translate("Финишный / круговой КП"), self.laps_finish_cp_spin)
+
+        self.laps_group_box.setLayout(self.laps_layout)
+        self.result_proc_layout.addRow(self.laps_group_box)
 
         self.result_proc_tab.setLayout(self.result_proc_layout)
 
@@ -399,9 +428,6 @@ class TimekeepingPropertiesDialog(QDialog):
         self.tab_widget.addTab(self.time_settings_tab, translate("Time settings"))
         self.tab_widget.addTab(self.credit_time_settings_tab, translate("Credit"))
 
-  
-
-
         
         def cancel_changes():
             self.close()
@@ -442,6 +468,15 @@ class TimekeepingPropertiesDialog(QDialog):
 
         self.show()
 
+    def apply_laps_preset(self):
+        """В один клик настраивает объединение отметок, таймаут и финиш по КП."""
+        self.chip_duplicate_merge.setChecked(True)
+        self.item_finish_cp.setChecked(True)
+        if self.item_finish_cp_value.value() <= 0:
+            self.item_finish_cp_value.setValue(90)
+        if self.item_duplicate_timeout.time() == QTime(0, 0, 15):
+            self.item_duplicate_timeout.setTime(QTime(0, 0, 30))
+            
     def on_assignment_mode(self):
         mode = False
         if self.assignment_mode.isChecked():
@@ -450,6 +485,9 @@ class TimekeepingPropertiesDialog(QDialog):
         self.finish_group_box.setDisabled(mode)
         self.chip_reading_box.setDisabled(mode)
         self.chip_duplicate_box.setDisabled(mode)
+        if hasattr(self, "laps_group_box"):
+            self.laps_group_box.setDisabled(mode)
+
 
     def _punch_system_options(self):
         return (
@@ -752,6 +790,11 @@ class TimekeepingPropertiesDialog(QDialog):
 
         credit_time_cp = obj.get_setting("credit_time_cp", 250)
         self.credit_time_cp_value.setValue(credit_time_cp)
+
+        self.laps_merge_check.setChecked(duplicate_chip_processing == "merge")
+        self.laps_timeout_edit.setTime(readout_duplicate_timeout.to_time())
+        self.laps_finish_cp_spin.setValue(finish_cp_number)
+
 
     def apply_changes_impl(self):
 
