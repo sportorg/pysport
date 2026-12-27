@@ -90,6 +90,7 @@ class ConsolePanelHandler(logging.Handler):
         )
 
 
+
 def is_reading_active():
     return (
         SIReaderClient().is_alive()
@@ -143,6 +144,18 @@ class MainWindow(QMainWindow):
         self.post_show()
 
     sportident_status = False
+    current_punch_system = None
+    
+    # Словарь иконок: SystemType -> {Активно: файл, Неактивно: файл}
+    punch_system_icons = {
+        SystemType.SPORTIDENT: {True: "sportident-on.png", False: "sportident.png"},
+        SystemType.SFR: {True: "sfr-on.png", False: "sfr.png"},
+        SystemType.SPORTIDUINO: {True: "sportiduino-on.png", False: "sportiduino.png"},
+        SystemType.RFID_IMPINJ: {True: "rfid-on.png", False: "rfid_impinj.png"},
+        SystemType.SRPID: {True: "srpid-on.png", False: "srpid.png"},
+        SystemType.HUICHANG: {True: "timecontour-on.png", False: "timecontour.png"},
+    }
+
     sportident_icon = {
         True: "sportident-on.png",
         False: "sportident.png",
@@ -245,15 +258,37 @@ class MainWindow(QMainWindow):
         False: "live.svg",
     }
 
-    def interval(self):
-        if is_reading_active() != self.sportident_status and hasattr(self, "toolbar"):
-            self.sportident_status = is_reading_active()
+    def update_punch_system_icon(self, force=False):
+        if not hasattr(self, "toolbar") or "sportident" not in self.toolbar_property:
+            return
+
+        reading_active = is_reading_active()
+        punch_system = race().get_punch_system()
+
+        if (
+            force
+            or reading_active != self.sportident_status
+            or punch_system != self.current_punch_system
+        ):
+            self.sportident_status = reading_active
+            self.current_punch_system = punch_system
+
+            icons = self.punch_system_icons.get(
+                punch_system, self.punch_system_icons[SystemType.SPORTIDENT]
+            )
+            icon_file = icons[self.sportident_status]
+
+            if not os.path.exists(config.icon_dir(icon_file)):
+                icon_file = self.punch_system_icons[SystemType.SPORTIDENT][
+                    self.sportident_status
+                ]
 
             self.toolbar_property["sportident"].setIcon(
-                QtGui.QIcon(
-                    config.icon_dir(self.sportident_icon[self.sportident_status])
-                )
+                QtGui.QIcon(config.icon_dir(icon_file))
             )
+
+    def interval(self):
+        self.update_punch_system_icon()
 
         huichang_management_action = self.action_by_id.get("huichang_management")
         if huichang_management_action is not None:
@@ -568,6 +603,7 @@ class MainWindow(QMainWindow):
                 if len(tb) == 4:
                     self.toolbar_property[tb[3]] = tb_action
                 self.toolbar.addAction(tb_action)
+        self.update_punch_system_icon(force=True)         
         # ==================================================================
         # 📺 КНОПКА ОТКРЫТИЯ ФИНИШНОГО ТАБЛО ДЛЯ ВТОРОГО МОНИТОРА
         # ==================================================================
@@ -1023,6 +1059,7 @@ class MainWindow(QMainWindow):
                     translate("Error"),
                     translate("Cannot read file, format unknown") + ": " + file_name,
                 )
+        self.update_punch_system_icon(force=True)         
 
     def split_printout_selected(self):
         if self.current_tab != 1:

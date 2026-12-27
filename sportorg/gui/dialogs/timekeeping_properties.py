@@ -940,7 +940,9 @@ class TimekeepingPropertiesDialog(QDialog):
                 obj.set_setting("rfid_hardware_type", "invelion")
 
         recalculate_results(recheck_results=False)
-
+        main_window = GlobalAccess().get_main_window()
+        if main_window and hasattr(main_window, "update_punch_system_icon"):
+            main_window.update_punch_system_icon(force=True)
 
     def show_impinj_settings_dialog(self):
         """Открывает настройки Impinj в отдельном модальном окне."""
