@@ -121,7 +121,11 @@ executables = [
 
 
 if sys.platform == "win32":
-    from cx_Freeze.command.bdist_msi import BdistMSI
+    try:
+        from cx_Freeze.command.bdist_msi import BdistMSI
+    except ImportError:
+        from cx_Freeze import bdist_msi as BdistMSI
+
 
     class BdistMSINonAscii(BdistMSI):
         """bdist_msi that can pack files whose names are not ASCII.

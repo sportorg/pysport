@@ -468,6 +468,12 @@ def menu_list():
                     "feature": settings.FEATURE_HUICHANG,
                 },
                 {
+                    "title": translate("Ruident management"),
+                    "action": "RuidentManagementAction",
+                    "id": "ruident_management",
+                    "feature": settings.FEATURE_RUIDENT,
+                },
+                {
                     "title": translate("Teamwork"),
                     "icon": config.icon_dir("network.svg"),
                     "actions": [

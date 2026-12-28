@@ -5,6 +5,7 @@ from os import remove
 from typing import Any, Dict, Type
 
 from sportorg.modules.ruident.ruident import RuidentClient
+from sportorg.modules.ruident.ruident_settings import StationSettingsDialog
 from sportorg.utils.text import detect_encoding
 
 try:
@@ -994,6 +995,12 @@ class ExtractPersonMiddleName(Action, metaclass=ActionFactory):
 class HuichangManagementAction(Action, metaclass=ActionFactory):
     def execute(self):
         HuichangManagementDialog().exec_()
+
+
+class RuidentManagementAction(Action, metaclass=ActionFactory):
+    def execute(self):
+        dlg = StationSettingsDialog()
+        dlg.exec()
 
 
 class SFRExportAction(Action, metaclass=ActionFactory):
