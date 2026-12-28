@@ -22,6 +22,7 @@ from sportorg.models.memory import (
     Person,
     Race,
     Result,
+    ResultStatus,
     race,
 )
 from sportorg.utils.time import time_to_hhmmss
@@ -483,6 +484,25 @@ class ResultMemoryModel(AbstractSportOrgMemoryModel):
             else result.get_result()
         )
 
+        status_text = result.status.get_title()
+        if (
+            result.status == ResultStatus.MISSING_PUNCH
+            and self.race.get_setting("system_duplicate_chip_processing") == "merge"
+            and result.person
+        ):
+            course = self.race.find_course(result)
+            if course and course.controls:
+                user_codes = [str(s.code) for s in result.splits]
+                course_codes = [str(c.get_number_code()) for c in course.controls]
+                if 0 < len(user_codes) < len(course_codes) and course_codes[:len(user_codes)] == user_codes:
+                    finish_cp = str(self.race.get_setting("system_finish_cp_number", 90))
+                    if finish_cp in course_codes:
+                        laps_done = user_codes.count(finish_cp)
+                        total_laps = course_codes.count(finish_cp)
+                        status_text = f"Круг {laps_done}/{total_laps}"
+                    else:
+                        status_text = f"Круг {len(user_codes)}/{len(course_codes)}"
+
         ret = [
             person.surname,
             person.name,
@@ -491,7 +511,7 @@ class ResultMemoryModel(AbstractSportOrgMemoryModel):
             result.get_place(),
             result.get_result(),
             result.diff.to_str() if result.diff else "",
-            result.status.get_title(),
+            status_text,
             person.get_relay_bib() or person.bib,
             result.card_number,
             start,
@@ -505,6 +525,7 @@ class ResultMemoryModel(AbstractSportOrgMemoryModel):
             person.comment,
         ]
         return ret
+
 
     def get_source_array(self):
         return self.race.results

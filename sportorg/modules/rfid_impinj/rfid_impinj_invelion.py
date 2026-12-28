@@ -1,4 +1,4 @@
-# implimentation protokol rodinbell for invelion
+# implimentation protokol Rodinbell for invelion
 import serial
 import threading
 import time

@@ -268,12 +268,13 @@ class ResultThread(QThread):
                 result.card_number = 0
 
         finish_source = cur_race.get_setting("system_finish_source", "station")
-        finish_cp = cur_race.get_setting("system_finish_cp_number", 90)
+        finish_cp = cur_race.get_setting("system_finish_cp_number", None)
 
-        split = memory.Split()
-        split.code = str(finish_cp)
-        split.time = card_data["time"]
-        result.splits.append(split)
+        if finish_cp is not None and int(finish_cp) > 0:
+            split = memory.Split()
+            split.code = str(finish_cp)
+            split.time = card_data["time"]
+            result.splits.append(split)
 
         if finish_source == "cp":
             result.finish_time = OTime()
@@ -281,6 +282,7 @@ class ResultThread(QThread):
             result.finish_time = card_data["time"]
 
         ant_num = card_data.get("antenna", 1)
+        cp_log = str(finish_cp) if (finish_cp is not None and int(finish_cp) > 0) else "Без КП"
         logging.root.info(
             f"[RFID-INFO] ЗАРЕГИСТРИРОВАН УЧАСТНИК: № {result.card_number} | КП {split.code} | Антенна {ant_num}"
         )
