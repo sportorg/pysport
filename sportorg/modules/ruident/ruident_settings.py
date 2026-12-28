@@ -30,17 +30,20 @@ application, not a caption.
 
 from __future__ import annotations
 
+import re
 import sys
 from typing import Any, Dict, List
 
-from PySide6.QtCore import QDateTime, QRegularExpression, QSettings, Qt, Signal
-from PySide6.QtSerialPort import QSerialPort, QSerialPortInfo
+from PySide6.QtCore import QDateTime, QRegularExpression, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QIntValidator, QRegularExpressionValidator
+from PySide6.QtSerialPort import QSerialPort, QSerialPortInfo
 from PySide6.QtWidgets import (
     QApplication,
-    QDateTimeEdit,
     QComboBox,
+    QDateTimeEdit,
     QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -48,10 +51,10 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QToolButton,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -82,6 +85,27 @@ DEFAULTS: Dict[str, str] = {
     "chip/battery": "0.0",
     "supply/voltage": "0.0",
 }
+
+# Serial line defaults (8N1, no flow control). Check the speed against the
+# station documentation.
+BAUD_RATES = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200)
+DEFAULT_BAUD = 9600
+
+# Serial number polling. The line ending and the reply format are assumptions:
+# adjust SN_EOL and parse_serial_number() to the station protocol.
+SN_REQUEST = "@G,SN"
+SN_EOL = "\r\n"
+SN_PERIOD_MS = 3000
+
+
+def parse_serial_number(line: str) -> str | None:
+    """Return the serial number from a reply line, or None if there is none.
+
+    Accepted forms: "@G,SN,12345", "SN=12345", "SN:12345" or a bare "12345".
+    """
+    match = re.fullmatch(r"(?:(?:@?[A-Z],)?SN[,=:]\s*)?([A-Za-z0-9-]*\d[A-Za-z0-9-]*)", line.strip())
+    return match.group(1) if match else None
+
 
 # ---------------------------------------------------------------------------
 # Description of the sketch blocks. row/col is the position in the 3 x 5 grid,
@@ -326,6 +350,61 @@ class ParamBlock(QWidget):
         self.widgets[keys[1]].setDateTime(dt)
 
 
+class PortDialog(QDialog):
+    """Choice of the COM port and the baud rate."""
+
+    def __init__(self, port: str, baud: int, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Select COM port")
+        self.setMinimumWidth(420)
+
+        self.port_box = QComboBox()
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(lambda _=False: self.refresh_ports(self.port()))
+        port_row = QHBoxLayout()
+        port_row.addWidget(self.port_box, 1)
+        port_row.addWidget(refresh)
+
+        self.baud_box = QComboBox()
+        for rate in BAUD_RATES:
+            self.baud_box.addItem(str(rate), rate)
+        index = self.baud_box.findData(baud)
+        self.baud_box.setCurrentIndex(index if index >= 0 else BAUD_RATES.index(DEFAULT_BAUD))
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+
+        form = QFormLayout(self)
+        form.addRow("Port:", port_row)
+        form.addRow("Baud rate:", self.baud_box)
+        form.addRow(self.buttons)
+
+        self.refresh_ports(port)
+
+    def refresh_ports(self, preferred: str = "") -> None:
+        self.port_box.clear()
+        for info in sorted(QSerialPortInfo.availablePorts(), key=lambda i: (len(i.portName()), i.portName())):
+            name = info.portName()
+            text = f"{name} — {info.description()}" if info.description() else name
+            self.port_box.addItem(text, name)
+        index = self.port_box.findData(preferred)
+        if index >= 0:
+            self.port_box.setCurrentIndex(index)
+        found = self.port_box.count() > 0
+        if not found:
+            self.port_box.setPlaceholderText("no ports found")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(found)
+
+    def port(self) -> str:
+        return self.port_box.currentData() or ""
+
+    def baud(self) -> int:
+        return self.baud_box.currentData()
+
+
 class StationSettingsDialog(QDialog):
     """The “RUIDENT station settings” window."""
 
@@ -337,9 +416,27 @@ class StationSettingsDialog(QDialog):
         self.settings = settings or QSettings(ORG, APP)
         self.blocks: List[ParamBlock] = []
         self._sync_button: QPushButton | None = None
-        self.serial_port: QSerialPort | None = None
+
+        self.port_name = str(self.settings.value("connection/port", ""))
+        self.baud_rate = _as_int(self.settings.value("connection/baud", DEFAULT_BAUD), DEFAULT_BAUD)
+        self.serial_port = QSerialPort(self)
+        self.serial_port.readyRead.connect(self._on_ready_read)
+        self.serial_port.errorOccurred.connect(self._on_port_error)
+
+        self._rx_buffer = bytearray()
+        self._last_rx = ""
+        self._unanswered = 0
+        self.poll_timer = QTimer(self)
+        self.poll_timer.setInterval(SN_PERIOD_MS)
+        self.poll_timer.timeout.connect(self.request_serial_number)
+        # Takes a reply that arrives without a line ending: 200 ms of silence.
+        self.rx_timer = QTimer(self)
+        self.rx_timer.setSingleShot(True)
+        self.rx_timer.setInterval(200)
+        self.rx_timer.timeout.connect(self._flush_rx)
 
         self._build_ui()
+        self._update_connection_ui()
         self.load()
         self.refresh_clock()
 
@@ -354,6 +451,19 @@ class StationSettingsDialog(QDialog):
         brand.setObjectName("brandLabel")
         brand.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         root.addWidget(brand)
+
+        # Connection bar
+        link = QHBoxLayout()
+        self.port_button = QPushButton("Select port…")
+        self.port_button.clicked.connect(lambda _=False: self.select_port())
+        self.connect_button = QPushButton("Connect")
+        self.connect_button.clicked.connect(lambda _=False: self.toggle_connection())
+        self.link_label = QLabel()
+        link.addWidget(self.port_button)
+        link.addWidget(self.connect_button)
+        link.addWidget(self.link_label)
+        link.addStretch(1)
+        root.addLayout(link)
 
         # Serial number — read-only. The caption is a label inside the frame and
         # not the QGroupBox title: when a border is set through the style sheet,
@@ -385,47 +495,6 @@ class StationSettingsDialog(QDialog):
 
         root.addWidget(serial_box)
 
-        # Serial connection controls and communication log
-        connection_box = QGroupBox("Serial connection")
-        connection_layout = QVBoxLayout(connection_box)
-        # Reserve space below the QGroupBox title so it cannot collide with
-        # the first row on platforms/styles with larger group-box captions.
-        connection_layout.setContentsMargins(10, 24, 10, 10)
-        connection_layout.setSpacing(8)
-
-        port_row = QHBoxLayout()
-        port_row.setContentsMargins(0, 0, 0, 0)
-        port_row.setSpacing(8)
-        port_label = QLabel("COM port:")
-        port_label.setMinimumWidth(62)
-        port_row.addWidget(port_label, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.port_combo = QComboBox()
-        self.port_combo.setMinimumWidth(180)
-        port_row.addWidget(self.port_combo, 1)
-
-        self.refresh_ports_button = QPushButton("Refresh")
-        self.refresh_ports_button.clicked.connect(self.refresh_ports)
-        port_row.addWidget(self.refresh_ports_button)
-
-        self.connect_button = QPushButton("Connect")
-        self.connect_button.setMinimumWidth(110)
-        self.connect_button.clicked.connect(self.toggle_connection)
-        port_row.addWidget(self.connect_button)
-        connection_layout.addLayout(port_row)
-
-        self.messages_edit = QTextEdit()
-        self.messages_edit.setReadOnly(True)
-        self.messages_edit.setPlaceholderText("Connection messages will appear here.")
-        self.messages_edit.setMinimumHeight(100)
-        self.messages_edit.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
-        )
-        connection_layout.addWidget(self.messages_edit, 1)
-        connection_box.setMinimumHeight(165)
-
-        root.addWidget(connection_box)
-        self.refresh_ports()
-
         # Grid of blocks
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
@@ -444,7 +513,14 @@ class StationSettingsDialog(QDialog):
             grid.addWidget(block, spec["row"], spec["col"], 1, spec.get("col_span", 1))
 
         root.addLayout(grid)
-        root.addStretch(1)
+
+        # Message area
+        root.addWidget(QLabel("Messages"))
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setMaximumBlockCount(1000)  # old lines are dropped
+        self.log_view.setMinimumHeight(110)
+        root.addWidget(self.log_view, 1)
 
         # Bottom “Apply” button
         bottom = QHBoxLayout()
@@ -469,78 +545,6 @@ class StationSettingsDialog(QDialog):
             """
         )
 
-    def refresh_ports(self) -> None:
-        current_port = self.port_combo.currentData() if hasattr(self, "port_combo") else None
-        self.port_combo.clear()
-        for port in QSerialPortInfo.availablePorts():
-            description = port.description() or "Serial port"
-            label = f"{port.portName()} — {description}"
-            self.port_combo.addItem(label, port.portName())
-        if current_port:
-            index = self.port_combo.findData(current_port)
-            if index >= 0:
-                self.port_combo.setCurrentIndex(index)
-        if self.port_combo.count() == 0:
-            self.port_combo.addItem("No serial ports found", "")
-
-    def log_message(self, message: str) -> None:
-        self.messages_edit.append(message)
-
-    def toggle_connection(self) -> None:
-        if self.serial_port and self.serial_port.isOpen():
-            self.serial_port.close()
-            self.connect_button.setText("Connect")
-            self.port_combo.setEnabled(True)
-            self.refresh_ports_button.setEnabled(True)
-            self.log_message("Disconnected.")
-            return
-
-        port_name = self.port_combo.currentData()
-        if not port_name:
-            self.log_message("No COM port selected.")
-            return
-
-        port = QSerialPort(self)
-        port.setPortName(port_name)
-        port.setBaudRate(QSerialPort.BaudRate.Baud9600)
-        port.setDataBits(QSerialPort.DataBits.Data8)
-        port.setParity(QSerialPort.Parity.NoParity)
-        port.setStopBits(QSerialPort.StopBits.OneStop)
-        port.setFlowControl(QSerialPort.FlowControl.NoFlowControl)
-
-        if not port.open(QSerialPort.OpenModeFlag.ReadWrite):
-            self.log_message(f"Connection failed on {port_name}: {port.errorString()}")
-            port.deleteLater()
-            return
-
-        self.serial_port = port
-        port.readyRead.connect(self.read_serial_data)
-        port.errorOccurred.connect(self.on_serial_error)
-        self.connect_button.setText("Disconnect")
-        self.port_combo.setEnabled(False)
-        self.refresh_ports_button.setEnabled(False)
-        self.log_message(f"Connected to {port_name} at 9600 baud.")
-
-    def read_serial_data(self) -> None:
-        if not self.serial_port:
-            return
-        data = bytes(self.serial_port.readAll())
-        if data:
-            text = data.decode("utf-8", errors="replace").rstrip()
-            self.log_message(text)
-
-    def on_serial_error(self, error) -> None:
-        if not self.serial_port or error == QSerialPort.SerialPortError.NoError:
-            return
-        self.log_message(f"Serial port error: {self.serial_port.errorString()}")
-        if error == QSerialPort.SerialPortError.ResourceError:
-            self.toggle_connection()
-
-    def closeEvent(self, event) -> None:
-        if self.serial_port and self.serial_port.isOpen():
-            self.serial_port.close()
-        super().closeEvent(event)
-
     def _make_sync_block(self) -> QWidget:
         box = QGroupBox()
         lay = QVBoxLayout(box)
@@ -556,6 +560,111 @@ class StationSettingsDialog(QDialog):
             "current computer date and time to the station and re-reads the readings.", self))
         lay.addLayout(row)
         return box
+
+    # -- connection --------------------------------------------------------
+    def log(self, text: str) -> None:
+        stamp = QDateTime.currentDateTime().toString("HH:mm:ss")
+        self.log_view.appendPlainText(f"{stamp}  {text}")
+
+    def select_port(self) -> bool:
+        dlg = PortDialog(self.port_name, self.baud_rate, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return False
+        self.port_name, self.baud_rate = dlg.port(), dlg.baud()
+        self.settings.setValue("connection/port", self.port_name)
+        self.settings.setValue("connection/baud", self.baud_rate)
+        self.log(f"Selected {self.port_name}, {self.baud_rate} baud")
+        self._update_connection_ui()
+        return True
+
+    def toggle_connection(self) -> None:
+        if self.serial_port.isOpen():
+            self.disconnect_port()
+            return
+        available = [i.portName() for i in QSerialPortInfo.availablePorts()]
+        if self.port_name not in available and not self.select_port():
+            return
+        self.serial_port.setPortName(self.port_name)
+        self.serial_port.setBaudRate(self.baud_rate)
+        if self.serial_port.open(QSerialPort.OpenModeFlag.ReadWrite):
+            self.log(f"Connected to {self.port_name}, {self.baud_rate} baud")
+            self.serial_port.clear()
+            self.serial_edit.clear()  # may belong to another station
+            self._last_rx = ""
+            self._unanswered = 0
+            self.log(f"Requesting {SN_REQUEST} every {SN_PERIOD_MS // 1000} s")
+            self.request_serial_number()
+            self.poll_timer.start()
+        else:
+            self.log(f"Cannot open {self.port_name}: {self.serial_port.errorString()}")
+        self._update_connection_ui()
+
+    def disconnect_port(self) -> None:
+        self.poll_timer.stop()
+        self.rx_timer.stop()
+        self._rx_buffer.clear()
+        if self.serial_port.isOpen():
+            self.serial_port.close()
+            self.log(f"Disconnected from {self.port_name}")
+        self._update_connection_ui()
+
+    def _update_connection_ui(self) -> None:
+        connected = self.serial_port.isOpen()
+        self.connect_button.setText("Disconnect" if connected else "Connect")
+        self.port_button.setEnabled(not connected)
+        port = f"{self.port_name}, {self.baud_rate} baud" if self.port_name else "no port selected"
+        self.link_label.setText(f"{'Connected' if connected else 'Not connected'}: {port}")
+
+    def request_serial_number(self) -> None:
+        if not self.serial_port.isOpen():
+            return
+        if self._unanswered == 3:  # reported once, polling goes on
+            self.log("No reply from the station")
+            self._last_rx = ""
+        self._unanswered += 1
+        if self.serial_port.write((SN_REQUEST + SN_EOL).encode("ascii")) < 0:
+            self.log(f"Write error: {self.serial_port.errorString()}")
+
+    def _on_ready_read(self) -> None:
+        self._rx_buffer += bytes(self.serial_port.readAll().data())
+        *lines, rest = re.split(rb"[\r\n]", bytes(self._rx_buffer))
+        self._rx_buffer = bytearray(rest[-256:])
+        for line in lines:
+            self._handle_line(line)
+        if self._rx_buffer:
+            self.rx_timer.start()
+        else:
+            self.rx_timer.stop()
+
+    def _flush_rx(self) -> None:
+        line = bytes(self._rx_buffer)
+        self._rx_buffer.clear()
+        self._handle_line(line)
+
+    def _handle_line(self, raw: bytes) -> None:
+        line = raw.decode("ascii", "replace").strip()
+        if not line or line == SN_REQUEST:  # empty line or echo of the request
+            return
+        self._unanswered = 0
+        # The same reply comes every few seconds: log it only when it changes.
+        if line != self._last_rx:
+            self._last_rx = line
+            self.log(f"RX {line!r}")
+        serial = parse_serial_number(line)
+        if serial is not None and serial != self.serial_edit.text():
+            self.serial_edit.setText(serial)
+            self.log(f"Serial number: {serial}")
+
+    def _on_port_error(self, error: QSerialPort.SerialPortError) -> None:
+        # ResourceError: the device was unplugged while the port was open.
+        if error == QSerialPort.SerialPortError.ResourceError:
+            self.log(f"Port error: {self.serial_port.errorString()}")
+            self.disconnect_port()
+
+    def done(self, result: int) -> None:
+        # Release the port however the window is closed.
+        self.disconnect_port()
+        super().done(result)
 
     # -- behaviour ---------------------------------------------------------
     def _on_round_clicked(self, key: str) -> None:
@@ -575,6 +684,7 @@ class StationSettingsDialog(QDialog):
 
     def sync_time(self) -> None:
         self.refresh_clock()
+        self.log("Clock readings refreshed. Nothing was sent to the station (demo).")
 
     def load(self) -> None:
         for block in self.blocks:
