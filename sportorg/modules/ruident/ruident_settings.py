@@ -30,11 +30,12 @@ application, not a caption.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from typing import Any, Dict, List
 
-from PySide6.QtCore import QDateTime, QRegularExpression, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QDateTime, QElapsedTimer, QRegularExpression, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QIntValidator, QRegularExpressionValidator
 from PySide6.QtSerialPort import QSerialPort, QSerialPortInfo
 from PySide6.QtWidgets import (
@@ -96,6 +97,16 @@ DEFAULT_BAUD = 9600
 SN_REQUEST = "@G,SN"
 SN_EOL = "\r\n"
 SN_PERIOD_MS = 3000
+SN_MAX_UNANSWERED = 3  # requests without a reply before disconnecting
+
+
+# Confirmation: SN_CONFIRM followed by the start of the MD5 of the serial number.
+SN_CONFIRM = "@G,EK,"  # Latin letters E and K
+SN_HASH_LEN = 12  # hex characters sent; a full MD5 has 32
+
+
+def confirm_command(serial: str) -> str:
+    return SN_CONFIRM + hashlib.md5(serial.encode("ascii")).hexdigest()[:SN_HASH_LEN]
 
 
 def parse_serial_number(line: str) -> str | None:
@@ -424,8 +435,9 @@ class StationSettingsDialog(QDialog):
         self.serial_port.errorOccurred.connect(self._on_port_error)
 
         self._rx_buffer = bytearray()
-        self._last_rx = ""
         self._unanswered = 0
+        self.request_clock = QElapsedTimer()  # restarted by every command
+        self._reply_ms = 0
         self.poll_timer = QTimer(self)
         self.poll_timer.setInterval(SN_PERIOD_MS)
         self.poll_timer.timeout.connect(self.request_serial_number)
@@ -563,7 +575,7 @@ class StationSettingsDialog(QDialog):
 
     # -- connection --------------------------------------------------------
     def log(self, text: str) -> None:
-        stamp = QDateTime.currentDateTime().toString("HH:mm:ss")
+        stamp = QDateTime.currentDateTime().toString("HH:mm:ss.zzz")
         self.log_view.appendPlainText(f"{stamp}  {text}")
 
     def select_port(self) -> bool:
@@ -590,7 +602,6 @@ class StationSettingsDialog(QDialog):
             self.log(f"Connected to {self.port_name}, {self.baud_rate} baud")
             self.serial_port.clear()
             self.serial_edit.clear()  # may belong to another station
-            self._last_rx = ""
             self._unanswered = 0
             self.log(f"Requesting {SN_REQUEST} every {SN_PERIOD_MS // 1000} s")
             self.request_serial_number()
@@ -618,14 +629,17 @@ class StationSettingsDialog(QDialog):
     def request_serial_number(self) -> None:
         if not self.serial_port.isOpen():
             return
-        if self._unanswered == 3:  # reported once, polling goes on
-            self.log("No reply from the station")
-            self._last_rx = ""
+        if self._unanswered >= SN_MAX_UNANSWERED:
+            self.log(f"No reply to {SN_MAX_UNANSWERED} requests in a row, disconnecting")
+            self.disconnect_port()
+            return
         self._unanswered += 1
+        self.request_clock.start()
         if self.serial_port.write((SN_REQUEST + SN_EOL).encode("ascii")) < 0:
             self.log(f"Write error: {self.serial_port.errorString()}")
 
     def _on_ready_read(self) -> None:
+        self._reply_ms = self.request_clock.elapsed()  # before any processing
         self._rx_buffer += bytes(self.serial_port.readAll().data())
         *lines, rest = re.split(rb"[\r\n]", bytes(self._rx_buffer))
         self._rx_buffer = bytearray(rest[-256:])
@@ -646,14 +660,27 @@ class StationSettingsDialog(QDialog):
         if not line or line == SN_REQUEST:  # empty line or echo of the request
             return
         self._unanswered = 0
-        # The same reply comes every few seconds: log it only when it changes.
-        if line != self._last_rx:
-            self._last_rx = line
-            self.log(f"RX {line!r}")
+        self.log(f"RX {line!r}, reply time {self._reply_ms} ms")
+        if line.startswith(SN_CONFIRM):  # the station returns the value it got
+            same = line == confirm_command(self.serial_edit.text())
+            self.log("Confirmation value matches" if same else "Confirmation value DIFFERS")
+            return
         serial = parse_serial_number(line)
-        if serial is not None and serial != self.serial_edit.text():
+        if serial is not None:
+            self._confirm_serial_number(serial)
+
+    def _confirm_serial_number(self, serial: str) -> None:
+        # Sent after every reply with a number, logged when the number changes.
+        changed = serial != self.serial_edit.text()
+        command = confirm_command(serial)
+        if changed:
             self.serial_edit.setText(serial)
             self.log(f"Serial number: {serial}")
+        self.request_clock.start()
+        if self.serial_port.write((command + SN_EOL).encode("ascii")) < 0:
+            self.log(f"Write error: {self.serial_port.errorString()}")
+        elif changed:
+            self.log(f"TX {command!r}")
 
     def _on_port_error(self, error: QSerialPort.SerialPortError) -> None:
         # ResourceError: the device was unplugged while the port was open.
