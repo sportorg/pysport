@@ -161,3 +161,41 @@ class UHFReader:
     def set_beeper_mode(self, mode: int = 0x01):
         """Управление встроенным зуммером (Команда 0x7A: 0x00=выкл, 0x01=после раунда, 0x02=на каждую метку)"""
         self._send_command(0x7A, [mode])
+
+    def write_epc(self, epc_hex: str, password_hex: str = "00000000") -> bool:
+        """Запись EPC в память метки (Команда 0x82: MemBank=0x01 EPC, WordAdd=0x02)."""
+        clean_epc = epc_hex.replace(" ", "").strip().upper()
+        if not clean_epc:
+            return False
+
+        if len(clean_epc) % 4 != 0:
+            clean_epc = clean_epc.zfill(((len(clean_epc) // 4) + 1) * 4)
+
+        write_bytes = [int(clean_epc[i:i + 2], 16) for i in range(0, len(clean_epc), 2)]
+        clean_pwd = password_hex.replace(" ", "").strip().zfill(8)[:8]
+        password = [int(clean_pwd[i:i + 2], 16) for i in range(0, 8, 2)]
+
+        membank = 0x01
+        word_add = 0x02
+        word_cnt = len(write_bytes) // 2
+        payload = password + [membank, word_add, word_cnt] + write_bytes
+        return self._send_command(0x82, payload)
+    
+    def set_frequency_region(self, region_key: str) -> bool:
+        """
+        Установка частотного диапазона для Invelion / Rodinbell (Команда 0x78):
+        0x01 = FCC (US 902-928 MHz), 0x02 = ETSI (EU 865-868 MHz), 0x03 = CHN (920-925 MHz).
+        """
+        region_map = {
+            "us": [0x01, 0x07, 0x3B],  # FCC 902.75 - 927.25 MHz
+            "eu": [0x02, 0x00, 0x06],  # ETSI 865.00 - 868.00 MHz
+            "ru": [0x01, 0x23, 0x2A],  # 916.25 - 919.75 MHz (в сетке FCC)
+        }
+        params = region_map.get(str(region_key).lower())
+        if not params:
+            return False
+        return self._send_command(0x78, params)
+
+    def get_frequency_region(self) -> bool:
+        """Запрос текущего частотного диапазона (Команда 0x79)."""
+        return self._send_command(0x79)
