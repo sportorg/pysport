@@ -34,10 +34,12 @@ import sys
 from typing import Any, Dict, List
 
 from PySide6.QtCore import QDateTime, QRegularExpression, QSettings, Qt, Signal
+from PySide6.QtSerialPort import QSerialPort, QSerialPortInfo
 from PySide6.QtGui import QIntValidator, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QApplication,
     QDateTimeEdit,
+    QComboBox,
     QDialog,
     QGridLayout,
     QGroupBox,
@@ -49,6 +51,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QToolButton,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -334,6 +337,7 @@ class StationSettingsDialog(QDialog):
         self.settings = settings or QSettings(ORG, APP)
         self.blocks: List[ParamBlock] = []
         self._sync_button: QPushButton | None = None
+        self.serial_port: QSerialPort | None = None
 
         self._build_ui()
         self.load()
@@ -381,6 +385,47 @@ class StationSettingsDialog(QDialog):
 
         root.addWidget(serial_box)
 
+        # Serial connection controls and communication log
+        connection_box = QGroupBox("Serial connection")
+        connection_layout = QVBoxLayout(connection_box)
+        # Reserve space below the QGroupBox title so it cannot collide with
+        # the first row on platforms/styles with larger group-box captions.
+        connection_layout.setContentsMargins(10, 24, 10, 10)
+        connection_layout.setSpacing(8)
+
+        port_row = QHBoxLayout()
+        port_row.setContentsMargins(0, 0, 0, 0)
+        port_row.setSpacing(8)
+        port_label = QLabel("COM port:")
+        port_label.setMinimumWidth(62)
+        port_row.addWidget(port_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.port_combo = QComboBox()
+        self.port_combo.setMinimumWidth(180)
+        port_row.addWidget(self.port_combo, 1)
+
+        self.refresh_ports_button = QPushButton("Refresh")
+        self.refresh_ports_button.clicked.connect(self.refresh_ports)
+        port_row.addWidget(self.refresh_ports_button)
+
+        self.connect_button = QPushButton("Connect")
+        self.connect_button.setMinimumWidth(110)
+        self.connect_button.clicked.connect(self.toggle_connection)
+        port_row.addWidget(self.connect_button)
+        connection_layout.addLayout(port_row)
+
+        self.messages_edit = QTextEdit()
+        self.messages_edit.setReadOnly(True)
+        self.messages_edit.setPlaceholderText("Connection messages will appear here.")
+        self.messages_edit.setMinimumHeight(100)
+        self.messages_edit.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        connection_layout.addWidget(self.messages_edit, 1)
+        connection_box.setMinimumHeight(165)
+
+        root.addWidget(connection_box)
+        self.refresh_ports()
+
         # Grid of blocks
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
@@ -423,6 +468,78 @@ class StationSettingsDialog(QDialog):
             QToolButton#roundButton { border: 1px solid #6a6a6a; border-radius: 11px; }
             """
         )
+
+    def refresh_ports(self) -> None:
+        current_port = self.port_combo.currentData() if hasattr(self, "port_combo") else None
+        self.port_combo.clear()
+        for port in QSerialPortInfo.availablePorts():
+            description = port.description() or "Serial port"
+            label = f"{port.portName()} — {description}"
+            self.port_combo.addItem(label, port.portName())
+        if current_port:
+            index = self.port_combo.findData(current_port)
+            if index >= 0:
+                self.port_combo.setCurrentIndex(index)
+        if self.port_combo.count() == 0:
+            self.port_combo.addItem("No serial ports found", "")
+
+    def log_message(self, message: str) -> None:
+        self.messages_edit.append(message)
+
+    def toggle_connection(self) -> None:
+        if self.serial_port and self.serial_port.isOpen():
+            self.serial_port.close()
+            self.connect_button.setText("Connect")
+            self.port_combo.setEnabled(True)
+            self.refresh_ports_button.setEnabled(True)
+            self.log_message("Disconnected.")
+            return
+
+        port_name = self.port_combo.currentData()
+        if not port_name:
+            self.log_message("No COM port selected.")
+            return
+
+        port = QSerialPort(self)
+        port.setPortName(port_name)
+        port.setBaudRate(QSerialPort.BaudRate.Baud9600)
+        port.setDataBits(QSerialPort.DataBits.Data8)
+        port.setParity(QSerialPort.Parity.NoParity)
+        port.setStopBits(QSerialPort.StopBits.OneStop)
+        port.setFlowControl(QSerialPort.FlowControl.NoFlowControl)
+
+        if not port.open(QSerialPort.OpenModeFlag.ReadWrite):
+            self.log_message(f"Connection failed on {port_name}: {port.errorString()}")
+            port.deleteLater()
+            return
+
+        self.serial_port = port
+        port.readyRead.connect(self.read_serial_data)
+        port.errorOccurred.connect(self.on_serial_error)
+        self.connect_button.setText("Disconnect")
+        self.port_combo.setEnabled(False)
+        self.refresh_ports_button.setEnabled(False)
+        self.log_message(f"Connected to {port_name} at 9600 baud.")
+
+    def read_serial_data(self) -> None:
+        if not self.serial_port:
+            return
+        data = bytes(self.serial_port.readAll())
+        if data:
+            text = data.decode("utf-8", errors="replace").rstrip()
+            self.log_message(text)
+
+    def on_serial_error(self, error) -> None:
+        if not self.serial_port or error == QSerialPort.SerialPortError.NoError:
+            return
+        self.log_message(f"Serial port error: {self.serial_port.errorString()}")
+        if error == QSerialPort.SerialPortError.ResourceError:
+            self.toggle_connection()
+
+    def closeEvent(self, event) -> None:
+        if self.serial_port and self.serial_port.isOpen():
+            self.serial_port.close()
+        super().closeEvent(event)
 
     def _make_sync_block(self) -> QWidget:
         box = QGroupBox()
