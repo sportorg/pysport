@@ -1,4 +1,4 @@
- # Protocol implementation for Readers RRU288x Impinj / Chafon / EX10 (User Manual V2.25)
+ # Protocol implementation for Readers RRU288x Impinj / Chafon / Ex10 (User Manual V2.25)
 import serial
 import serial.tools.list_ports
 
