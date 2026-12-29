@@ -1985,8 +1985,8 @@ msgstr "Сканирование COM-портов..."
 msgid "Checking"
 msgstr "Проверка"
 
-msgid "STATUS: Impinj Reader not found on COM1-COM20"
-msgstr "ТАТУС: Impinj Ридер не найден на COM1-COM20"
+msgid "STATUS: RFID Reader not found on COM ports"
+msgstr "СТАТУС: RFID Ридер не найден на COM портах"
 
 msgid "STATUS: Connection error to"
 msgstr "СТАТУС: Ошибка подключения к"

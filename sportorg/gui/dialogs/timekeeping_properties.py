@@ -15,6 +15,7 @@ try:
         QLabel,
         QLineEdit,
         QRadioButton,
+        QScrollArea,
         QTabWidget,
         QWidget,
     )
@@ -57,7 +58,7 @@ class TimekeepingPropertiesDialog(QDialog):
         # self.setWindowIcon(QIcon(icon_dir('sportident.png')))
         self.setSizeGripEnabled(False)
         self.setModal(True)
-        self.setMinimumWidth(400)
+        self.setMinimumWidth(460)
         self.tab_widget = QTabWidget()
 
         # timekeeping tab
@@ -149,7 +150,18 @@ class TimekeepingPropertiesDialog(QDialog):
         self.chip_duplicate_layout.addRow(
             self.label_duplicate_timeout, self.item_duplicate_timeout
         )
+        # Круговая отметка прямо в группе повторного чтения
+        self.laps_mode_check = QCheckBox(translate("Круговая отметка"))
+        self.chip_duplicate_layout.addRow(self.laps_mode_check)
 
+        self.label_laps_finish_cp = QLabel(translate("Финишный / круговой КП"))
+        self.laps_finish_cp_spin = AdvSpinBox(minimum=-1, maximum=999, max_width=60)
+        self.laps_finish_cp_spin.setValue(90)
+        self.chip_duplicate_layout.addRow(
+            self.label_laps_finish_cp, self.laps_finish_cp_spin
+        )
+        self.laps_mode_check.toggled.connect(self.on_laps_mode_toggled)
+        
         self.tk_layout.addRow(self.chip_duplicate_box)
 
         self.assignment_mode = QCheckBox(translate("Assignment mode"))
@@ -237,7 +249,13 @@ class TimekeepingPropertiesDialog(QDialog):
 
         self.item_finish_cp = QRadioButton(translate("Control point (0 – any)"))
         self.item_finish_cp_value = AdvSpinBox(minimum=-1, maximum=999, max_width=60)
+        self.item_finish_cp_value.setValue(90)
         self.finish_layout.addRow(self.item_finish_cp, self.item_finish_cp_value)
+
+        self.laps_finish_cp_spin.valueChanged.connect(self.item_finish_cp_value.setValue)
+        self.item_finish_cp_value.valueChanged.connect(self.laps_finish_cp_spin.setValue)
+
+
         self.item_finish_beam = QRadioButton(translate("Light beam"))
         self.item_finish_beam.setDisabled(True)
         self.finish_layout.addRow(self.item_finish_beam)
@@ -258,34 +276,8 @@ class TimekeepingPropertiesDialog(QDialog):
         self.finish_group_box.setLayout(self.finish_layout)
 
         self.result_proc_layout.addRow(self.finish_group_box)
-        # Единый блок быстрой настройки круговой отметки
-        self.laps_group_box = QGroupBox(translate("Круговая отметка (объединение кругов)"))
-        self.laps_layout = QFormLayout()
 
-        self.btn_enable_laps_preset = QPushButton(translate("Включить режим кругов (Объединять отметки + Финиш по КП)"))
-        self.btn_enable_laps_preset.setStyleSheet("font-weight: bold; padding: 4px 8px;")
-        self.btn_enable_laps_preset.clicked.connect(self.apply_laps_preset)
-        self.laps_layout.addRow(self.btn_enable_laps_preset)
 
-        self.laps_merge_check = QCheckBox(translate("Объединять отметки при повторном чтении"))
-        self.laps_merge_check.toggled.connect(
-            lambda checked: self.chip_duplicate_merge.setChecked(checked)
-        )
-        self.chip_duplicate_merge.toggled.connect(self.laps_merge_check.setChecked)
-        self.laps_layout.addRow(self.laps_merge_check)
-
-        self.laps_timeout_edit = AdvTimeEdit(max_width=80, display_format="HH:mm:ss")
-        self.laps_timeout_edit.timeChanged.connect(self.item_duplicate_timeout.setTime)
-        self.item_duplicate_timeout.timeChanged.connect(self.laps_timeout_edit.setTime)
-        self.laps_layout.addRow(translate("Таймаут повторного чтения (мин. круг)"), self.laps_timeout_edit)
-
-        self.laps_finish_cp_spin = AdvSpinBox(minimum=1, maximum=999, max_width=60)
-        self.laps_finish_cp_spin.valueChanged.connect(self.item_finish_cp_value.setValue)
-        self.item_finish_cp_value.valueChanged.connect(self.laps_finish_cp_spin.setValue)
-        self.laps_layout.addRow(translate("Финишный / круговой КП"), self.laps_finish_cp_spin)
-
-        self.laps_group_box.setLayout(self.laps_layout)
-        self.result_proc_layout.addRow(self.laps_group_box)
 
         self.result_proc_tab.setLayout(self.result_proc_layout)
 
@@ -420,13 +412,29 @@ class TimekeepingPropertiesDialog(QDialog):
         )
 
         self.tab_widget.addTab(
-            self.timekeeping_tab, translate("SPORTident (Sportiduino, ...) settings")
+            self._wrap_scroll(self.timekeeping_tab),
+            translate("SPORTident (Sportiduino, ...) settings"),
         )
-        self.tab_widget.addTab(self.result_proc_tab, translate("Result processing"))
-        self.tab_widget.addTab(self.scores_tab, translate("Scores"))
-        self.tab_widget.addTab(self.marked_route_tab, translate("Penalty calculation"))
-        self.tab_widget.addTab(self.time_settings_tab, translate("Time settings"))
-        self.tab_widget.addTab(self.credit_time_settings_tab, translate("Credit"))
+        self.tab_widget.addTab(
+            self._wrap_scroll(self.result_proc_tab),
+            translate("Result processing"),
+        )
+        self.tab_widget.addTab(
+            self._wrap_scroll(self.scores_tab),
+            translate("Scores"),
+        )
+        self.tab_widget.addTab(
+            self._wrap_scroll(self.marked_route_tab),
+            translate("Penalty calculation"),
+        )
+        self.tab_widget.addTab(
+            self._wrap_scroll(self.time_settings_tab),
+            translate("Time settings"),
+        )
+        self.tab_widget.addTab(
+            self._wrap_scroll(self.credit_time_settings_tab),
+            translate("Credit"),
+        )
 
         
         def cancel_changes():
@@ -466,16 +474,34 @@ class TimekeepingPropertiesDialog(QDialog):
 
         self.set_values_from_model()
 
+        screen = self.screen()
+        if screen:
+            max_h = int(screen.availableGeometry().height() * 0.85)
+            self.setMaximumHeight(max_h)
+            self.resize(self.width(), min(650, max_h))
+
         self.show()
 
-    def apply_laps_preset(self):
-        """В один клик настраивает объединение отметок, таймаут и финиш по КП."""
-        self.chip_duplicate_merge.setChecked(True)
-        self.item_finish_cp.setChecked(True)
-        if self.item_finish_cp_value.value() <= 0:
-            self.item_finish_cp_value.setValue(90)
-        if self.item_duplicate_timeout.time() == QTime(0, 0, 15):
-            self.item_duplicate_timeout.setTime(QTime(0, 0, 30))
+
+    @staticmethod
+    def _wrap_scroll(widget: QWidget) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidget(widget)
+        return scroll
+
+    def on_laps_mode_toggled(self, checked: bool):
+        """Включает или выключает режим круговой отметки (объединение + финиш по КП)."""
+        self.laps_finish_cp_spin.setEnabled(checked)
+        self.label_laps_finish_cp.setEnabled(checked)
+        if checked:
+            self.chip_duplicate_merge.setChecked(True)
+            self.item_finish_cp.setChecked(True)
+            if self.item_finish_cp_value.value() < 0:
+                self.item_finish_cp_value.setValue(90)
+            self.item_duplicate_timeout.setTime(QTime(0, 5, 0))
+
             
     def on_assignment_mode(self):
         mode = False
@@ -791,9 +817,19 @@ class TimekeepingPropertiesDialog(QDialog):
         credit_time_cp = obj.get_setting("credit_time_cp", 250)
         self.credit_time_cp_value.setValue(credit_time_cp)
 
-        self.laps_merge_check.setChecked(duplicate_chip_processing == "merge")
-        self.laps_timeout_edit.setTime(readout_duplicate_timeout.to_time())
+
+        is_laps_mode = (
+            duplicate_chip_processing == "merge" and finish_source == "cp"
+        )
+        self.laps_mode_check.blockSignals(True)
+        self.laps_mode_check.setChecked(is_laps_mode)
+        self.laps_mode_check.blockSignals(False)
+
+        self.laps_finish_cp_spin.blockSignals(True)
         self.laps_finish_cp_spin.setValue(finish_cp_number)
+        self.laps_finish_cp_spin.blockSignals(False)
+        self.laps_finish_cp_spin.setEnabled(is_laps_mode)
+        self.label_laps_finish_cp.setEnabled(is_laps_mode)
 
 
     def apply_changes_impl(self):
