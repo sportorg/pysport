@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
 )
 
 from sportorg.language import translate
@@ -27,6 +28,10 @@ try:
 except ImportError:
     InvelionReader = None
 
+try:
+    from serial.tools import list_ports
+except ImportError:
+    list_ports = None
 
 class ImpinjSettingsWidget(QWidget):
     def __init__(self, parent=None):
@@ -65,16 +70,27 @@ class ImpinjSettingsWidget(QWidget):
         self.type_combo.currentIndexChanged.connect(self.on_hardware_type_changed)
         self.form.addRow(translate("Тип контроллера"), self.type_combo)
 
-        # 1. COM port selection
-        self.port_combo = QComboBox()
-        self.port_combo.addItem(translate("Autodetect"), "auto")
-        for i in range(1, 30):
-            self.port_combo.addItem(translate("Port") + f" COM{i}", f"COM{i}")
+        # 1. COM port selection (живые порты + ручной ввод + кнопка обновления справа)
+        port_container = QWidget()
+        port_row_layout = QHBoxLayout(port_container)
+        port_row_layout.setContentsMargins(0, 0, 0, 0)
+        port_row_layout.setSpacing(4)
 
-        self.port_combo.setCurrentIndex(
-            self.port_combo.findData(race().get_setting("impinj_port", "auto"))
-        )
-        self.form.addRow(translate("COM port"), self.port_combo)
+        self.port_combo = QComboBox()
+        self.port_combo.setEditable(True)
+        self.port_combo.setInsertPolicy(QComboBox.NoInsert)
+        self.port_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+
+        self.btn_refresh_ports = QPushButton("↻")
+        self.btn_refresh_ports.setToolTip(translate("Обновить список COM-портов"))
+        self.btn_refresh_ports.setFixedWidth(28)
+        self.btn_refresh_ports.clicked.connect(self.refresh_ports)
+
+        port_row_layout.addWidget(self.port_combo, stretch=1)
+        port_row_layout.addWidget(self.btn_refresh_ports)
+
+        self.refresh_ports(initial=True)
+        self.form.addRow(translate("COM port"), port_container)
 
         # 2. Connection speed selection (Baud Rate)
         self.baud_combo = QComboBox()
@@ -123,9 +139,9 @@ class ImpinjSettingsWidget(QWidget):
         self.region_combo.addItem("RU (916.2–919.8 MHz)", "ru")
         self.region_combo.addItem("US (902.75–927.25 MHz)", "us")
 
-        saved_region = str(race().get_setting("impinj_region", "eu")).lower()
+        saved_region = str(race().get_setting("impinj_region", "ru")).lower()
         region_idx = self.region_combo.findData(saved_region)
-        self.region_combo.setCurrentIndex(region_idx if region_idx >= 0 else 0)
+        self.region_combo.setCurrentIndex(region_idx if region_idx >= 0 else 1)
         self.form.addRow(translate("Частотный регион:"), self.region_combo)
 
         # 5. Safe mode checkbox
@@ -206,6 +222,47 @@ class ImpinjSettingsWidget(QWidget):
                 self.rebuild_antenna_checkboxes(8)
         else:
             self.check_ant_box.setEnabled(True)
+
+    def refresh_ports(self, initial: bool = False):
+        """Перечитывает список доступных COM-портов системы, сохраняя текущий выбор."""
+        if initial:
+            target_port = str(race().get_setting("impinj_port", "auto")).strip()
+        else:
+            target_port = self._get_selected_port()
+
+        self.port_combo.blockSignals(True)
+        self.port_combo.clear()
+        self.port_combo.addItem(translate("Autodetect"), "auto")
+
+        found_ports = []
+        if list_ports is not None:
+            for p in sorted(list_ports.comports(), key=lambda x: x.device):
+                desc = f" ({p.description})" if p.description and p.description != "n/a" else ""
+                self.port_combo.addItem(f"{p.device}{desc}", p.device)
+                found_ports.append(p.device)
+
+        if target_port and target_port != "auto" and target_port not in found_ports:
+            self.port_combo.addItem(target_port, target_port)
+
+        idx = self.port_combo.findData(target_port)
+        if idx >= 0:
+            self.port_combo.setCurrentIndex(idx)
+        else:
+            self.port_combo.setEditText(target_port)
+
+        self.port_combo.blockSignals(False)
+
+    def _get_selected_port(self) -> str:
+        idx = self.port_combo.currentIndex()
+        text = self.port_combo.currentText().strip()
+        # Если текст совпадает с элементом из списка — берём его data (например, "auto" или "COM4")
+        if idx >= 0 and text == self.port_combo.itemText(idx):
+            return str(self.port_combo.itemData(idx))
+        # Если пользователь вписал порт вручную (например, "COM12" или просто "12")
+        if text.isdigit():
+            return f"COM{text}"
+        return text or "auto"
+
 
     def rebuild_antenna_checkboxes(self, count):
         while self.antenna_layout.count():
@@ -309,7 +366,7 @@ class ImpinjSettingsWidget(QWidget):
             self.btn_start_assign.setEnabled(False)
     def check_impinj_connection(self):
         hw_type = self.type_combo.currentData()
-        current_port = self.port_combo.currentData()
+        current_port = self._get_selected_port()
         current_baud_idx = self.baud_combo.currentData()
         status_label = self.lbl_connect_status
 
@@ -405,7 +462,7 @@ class ImpinjSettingsWidget(QWidget):
         else:
             if current_port == "auto":
                 status_label.setText(
-                    translate("STATUS: Impinj Reader not found on COM1-COM20")
+                    translate("STATUS: RFID Reader not found on COM ports")
                 )
             else:
                 status_label.setText(
@@ -422,7 +479,7 @@ class ImpinjSettingsWidget(QWidget):
             return
 
         hw_type = self.type_combo.currentData()
-        current_port = self.port_combo.currentData()
+        current_port = self._get_selected_port()
         current_baud_idx = int(self.baud_combo.currentData())
 
         if current_port == "auto":
@@ -771,7 +828,7 @@ class ImpinjSettingsWidget(QWidget):
                 antenna_mask |= 1 << idx
 
         obj.set_setting("rfid_hardware_type", self.type_combo.currentData())
-        obj.set_setting("impinj_port", self.port_combo.currentData())
+        obj.set_setting("impinj_port", self._get_selected_port())
         obj.set_setting("impinj_baud_rate_idx", self.baud_combo.currentData())
         obj.set_setting("impinj_antenna_mask", antenna_mask)
 

@@ -58,7 +58,7 @@ class TimekeepingPropertiesDialog(QDialog):
         # self.setWindowIcon(QIcon(icon_dir('sportident.png')))
         self.setSizeGripEnabled(False)
         self.setModal(True)
-        self.setMinimumWidth(400)
+        self.setMinimumWidth(460)
         self.tab_widget = QTabWidget()
 
         # timekeeping tab
@@ -501,8 +501,7 @@ class TimekeepingPropertiesDialog(QDialog):
             if self.item_finish_cp_value.value() < 0:
                 self.item_finish_cp_value.setValue(90)
             self.item_duplicate_timeout.setTime(QTime(0, 5, 0))
-            if self.item_duplicate_timeout.time() == QTime(0, 0, 15):
-                self.item_duplicate_timeout.setTime(QTime(0, 0, 30))
+
             
     def on_assignment_mode(self):
         mode = False
